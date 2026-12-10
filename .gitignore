@@ -1,0 +1,23 @@
+# Compiled binaries
+three_cubes_cpu
+three_cubes_metal
+three_cubes_cuda
+singular_series
+*.o
+*.out
+
+# OS & Python caches
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.py[cod]
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.fdb_latexmk
+paper/*.fls
+paper/*.log
+paper/*.out
+paper/*.synctex.gz

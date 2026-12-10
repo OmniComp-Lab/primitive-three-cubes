@@ -1,0 +1,498 @@
+\pdfoutput=1
+\documentclass[11pt,reqno]{amsart}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=green!50!black,urlcolor=blue!60!black]{hyperref}
+\usepackage[margin=1.1in]{geometry}
+\emergencystretch=1.5em
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\Fp}{\mathbb{F}_p}
+\newcommand{\ord}{\operatorname{ord}}
+
+\newsavebox{\fitbox}
+\newcommand{\fitwidth}[1]{\sbox{\fitbox}{#1}\ifdim\wd\fitbox>\textwidth\resizebox{\textwidth}{!}{\usebox{\fitbox}}\else\usebox{\fitbox}\fi}
+
+\title[Primitive Sums of Three Cubes for Non-Cube-Free $k$]{On Primitive Solutions to $x^3 + y^3 + z^3 = k$ for Non-Cube-Free $k$}
+
+\author{G. Cao}
+\address{Independent Researcher}
+% \email{your-email@example.com}
+
+\subjclass[2020]{Primary 11D25, 11Y50; Secondary 68W10, 11P05}
+\keywords{Sums of three cubes, Diophantine equations, Heath-Brown singular series, primitive solutions, Artin $L$-functions, Montgomery multiplication, GPU computing}
+\date{\today}
+
+\begin{document}
+
+\begin{abstract}
+For integers $k \not\equiv \pm 4 \pmod{9}$, Heath-Brown conjectured that $x^3 + y^3 + z^3 = k$ has infinitely many integer solutions, with logarithmic growth governed by a product of local densities. Following searches up to $10^{15}$ by Elsenhans--Jahnel and Huisman, the resolution of several cube-free cases below $1000$ by Booker and Sutherland, and the November 2026 discovery of a primitive representation for $k = 192$, only $k = 375$ and $k = 600$ below $1000$ have known imprimitive solutions while lacking any known primitive solution ($\gcd(x,y,z)=1$).
+
+We extend the Heath-Brown singular series to non-cube-free integers $k = k_0 m^3$, deriving closed-form primitive $p$-adic densities at cube-divisible primes and proving that $\rho_{\mathrm{prim}}(k_0 m^3) / \rho_{\mathrm{sol}}(k_0) \in \Q$ whenever $k_0 \not\equiv \pm 4 \pmod{9}$. Evaluating the Euler product via Artin $L$-function renormalization reproduces all $14$ values in Table~1 of Booker and Sutherland to six decimal places and gives $\rho_{\mathrm{prim}}(600) = 0.084324$ and $\rho_{\mathrm{prim}}(375) = 0.058610$. We then adapt the Heath-Brown--Booker--Sutherland bounded-divisor sieve to non-cube-free targets on GPUs using ramified prime-power cube-root lifting, batched 64-bit Montgomery root extraction, and bit-parallel quadratic-residue sieving. On an NVIDIA L20 GPU, our implementation reaches $1.27\text{ Tcand/s}$ in small-$d$ tree benchmarks ($4.5\times$ the effective rate of 10-core \texttt{zcubes} on Apple M5) and averages $60.1\text{ Mdiv/s}$ ($25.7\text{ Gcand/s}$) across large-$d$ windows $(1.10\times 10^{11}, 5.00\times 10^{11}]$. A search over $10^{16} \le \max(|x|,|y|,|z|) \le 10^{17}$ and $2.1 \times 10^7 < d \le 5.0003 \times 10^{11}$ for $k \in \{375, 600\}$, together with smooth-divisor ranges above $1.852 \times 10^{17}$ for the open cube-free $k < 1000$, found no new solutions.
+\end{abstract}
+
+\maketitle
+
+% ============================================================================
+\section{Introduction}
+% ============================================================================
+
+Fix a nonzero integer $k$, and consider the Diophantine equation~\cite{mordell1953integer}
+\begin{equation}\label{eq:three-cubes}
+  x^3 + y^3 + z^3 = k, \qquad (x, y, z) \in \Z^3.
+\end{equation}
+Since cubes modulo $9$ belong to $\{0, \pm 1\}$, no integer solutions exist when $k \equiv \pm 4 \pmod{9}$. For every $k \not\equiv \pm 4 \pmod{9}$, the equation is locally soluble everywhere~\cite{heathbrown1992density}, and Heath-Brown~\cite{heathbrown1992density} conjectured that~\eqref{eq:three-cubes} has infinitely many integer solutions; more precisely, when $k$ is cube-free and neither a cube nor twice a cube, the number of solutions up to permutation of coordinates with $\max(|x|,|y|,|z|) \le B$ should be asymptotic to $\rho_{\mathrm{sol}}(k)\log B$.
+
+Numerical searches for solutions to~\eqref{eq:three-cubes}, begun by Miller and Woollett~\cite{miller1955sums} in 1955, have largely followed two approaches. The first, due to Elkies~\cite{elkies2000rational}, reduces finding small values of $|x^3 + y^3 + z^3|$ across all $k$ simultaneously to two-dimensional lattice basis reduction near the Fermat curve $u^3 + v^3 = 1$, running in time $O(B \log B)$. Elsenhans and Jahnel~\cite{elsenhans2009new} carried out Elkies's algorithm to $B = 10^{14}$, and Huisman~\cite{huisman2016newer} extended it to $B = 10^{15}$, recording all solutions in that box for $|k| \le 1000$.
+
+A second, target-specific method goes back to Heath-Brown, Lioen, and te Riele~\cite{heathbrown1993searching} and Beck, Pine, Tarrant, and Yarbrough Jensen~\cite{beck2007new}, and was substantially refined by Booker~\cite{booker2019cracking} and Booker and Sutherland~\cite{booker2021question}. Writing $x^3 + y^3 = d(x^2 - xy + y^2) = k - z^3$ with $d = x + y$, one enumerates admissible divisors $d$, solves $z^3 \equiv k \pmod{d}$, and sieves the resulting discriminant along arithmetic progressions in $z$. Running the \texttt{zcubes} package~\cite{sutherland2020zcubes} on more than $4 \times 10^5$ cores via Charity Engine, Booker and Sutherland resolved $k = 33,\allowbreak 42,\allowbreak 165,\allowbreak 579,\allowbreak 795,\allowbreak 906$ and found a third solution for $k = 3$, leaving seven cube-free integers $k < 1000$ open:
+\[
+  k \in \{114, 390, 627, 633, 732, 921, 975\}.
+\]
+
+Less attention has been given above $10^{15}$ to \emph{primitive} solutions ($\gcd(x,y,z) = 1$) when $k$ is not cube-free. Whenever $k = k_0 m^3$ with $m > 1$, multiplying a solution for $k_0$ by $m$ produces an imprimitive representation of $k$, whereas the existence of a primitive representation is an independent Diophantine problem; for example, $912 = 114 \cdot 2^3$ has a primitive solution below $10^{14}$ even though $114$ itself remains unsolved~\cite{elsenhans2009new}. By Huisman's census~\cite{huisman2016newer}, among all admissible non-cube-free integers $k \le 1000$ possessing imprimitive solutions, only $k \in \{192, 375, 600\}$ had no primitive solution with $\max(|x|,|y|,|z|) \le 10^{15}$. Because \texttt{zcubes}~\cite{sutherland2020zcubes} restricts to cube-free $k$ (assuming $\ord_p(d) \in \{0, \ord_p(k)\}$ at primes $p \mid k$), these cases were not included in divisor-sieve searches beyond $10^{15}$.
+
+On November 14, 2026, a computation reported by \texttt{00Pottus00}~\cite{pottus2026k192} covering roughly $3.75\%$ of the shell $10^{15} \le B \le 10^{16}$ via Elkies's lattice method found a primitive representation of $k = 192 = 3 \cdot 4^3$:
+\begin{equation}\label{eq:k192}
+  2642071652785051^3 + (-2641770614653715)^3 + (-184725770857094)^3 = 192,
+\end{equation}
+with $\max(|x|,|y|,|z|) = 2.642 \times 10^{15}$ and $d = x + y = 301{,}038{,}131{,}336 \approx 3.01 \times 10^{11}$. Direct verification of~\eqref{eq:k192} together with the complete tables to $10^{15}$ in~\cite{elsenhans2009new,huisman2016newer} leaves just two integers below $1000$ that admit known imprimitive solutions while having no known primitive solution:
+\[
+  k = 375 = 3 \cdot 5^3 \qquad \text{and} \qquad k = 600 = 75 \cdot 2^3.
+\]
+Separately, for the unsolved cube-free $k < 1000$, the search of Booker and Sutherland~\cite[Section~5]{booker2021question} to $z_{\max} = 10^{19}$ truncated divisors at $d_{\max} = z_{\max}/54 \approx 1.852 \times 10^{17}$, leaving the upper interval $1.852 \times 10^{17} < d \le (\sqrt[3]{2}-1)z_{\max}$ untouched.
+
+In Section~\ref{sec:singular} we compute the primitive $p$-adic densities $\sigma_p^{\mathrm{prim}}(k)$ at cube-divisible primes and at $p = 3$ (Proposition~\ref{prop:gauss} and Theorem~\ref{thm:ramified}), deduce the rational scaling relation with the cube-free core (Corollary~\ref{cor:rational}), and evaluate the singular series via the cubic Artin $L$-function to six decimal places. Section~\ref{sec:geometry} reviews the divisor-sieve parametrization and records the fraction of heuristic solution mass captured by a bounded-$d$ search in a height shell. Section~\ref{sec:arch} describes our GPU implementation for non-cube-free $k$, including ramified prime-power root lifting, 256-bit verification, batched 64-bit Montgomery cube roots, and dual-kernel bit-parallel quadratic-residue sieving. Finally, Sections~\ref{sec:eval} and~\ref{sec:results} compare throughput against \texttt{zcubes}~\cite{sutherland2020zcubes} and report our search over $10^{16} \le X \le 10^{17}$, $2.1 \times 10^7 < d \le 5.0003 \times 10^{11}$ for $k \in \{375, 600\}$.
+
+% ============================================================================
+\section{Primitive Singular Series for Non-Cube-Free Targets}\label{sec:singular}
+% ============================================================================
+
+By negating $(x,y,z)$ if necessary, assume $k > 0$. Following Heath-Brown~\cite{heathbrown1992density} and Booker and Sutherland~\cite[Section~2]{booker2021question}, when $k \not\equiv \pm 4 \pmod{9}$ is neither a cube nor twice a cube, the expected number of primitive solutions to~\eqref{eq:three-cubes} (up to coordinate permutation) in $B_1 \le \max(|x|,|y|,|z|) \le B_2$ is heuristically
+\begin{equation}\label{eq:heuristic}
+  \mathbb{E}\bigl[N_{\mathrm{prim}}(k; [B_1, B_2])\bigr] \approx \rho_{\mathrm{prim}}(k) \log\!\left(\frac{B_2}{B_1}\right), \quad
+  \rho_{\mathrm{prim}}(k) = \sigma_\infty \prod_{p} \sigma_p^{\mathrm{prim}}(k),
+\end{equation}
+where the real density (dividing by $3! = 6$ for coordinate permutations) is
+\[
+  \sigma_\infty = \frac{\Gamma(1/3)^2}{9\,\Gamma(2/3)} \approx 0.5888795834,
+\]
+and the primitive $p$-adic density is
+\begin{equation}\label{eq:sigma-p-def}
+  \sigma_p^{\mathrm{prim}}(k) = \lim_{e \to \infty} \frac{\#\bigl\{(x,y,z) \in (\Z/p^e\Z)^3 : x^3 + y^3 + z^3 \equiv k \pmod{p^e},\, p \nmid \gcd(x,y,z)\bigr\}}{p^{2e}}.
+\end{equation}
+Dropping the condition $p \nmid \gcd(x,y,z)$ gives the total local density $\sigma_p^{\mathrm{tot}}(k)$. If $k$ is cube-free, $p \mid \gcd(x,y,z)$ would force $p^3 \mid k$, so $\sigma_p^{\mathrm{prim}}(k) = \sigma_p^{\mathrm{tot}}(k)$ for all $p$ and $\rho_{\mathrm{prim}}(k) = \rho_{\mathrm{sol}}(k)$. Once $p^3 \mid k$, the two factors diverge.
+
+\begin{proposition}\label{prop:gauss}
+Let $p \ne 3$ be a prime with $p \nmid k$. Then $\sigma_p^{\mathrm{prim}}(k) = \sigma_p^{\mathrm{tot}}(k) = N_p(k) / p^2$, where $N_p(k)$ denotes the number of solutions to $x^3 + y^3 + z^3 \equiv k \pmod{p}$:
+\begin{enumerate}
+  \item If $p \equiv 2 \pmod{3}$, then $N_p(k) = p^2$, so $\sigma_p^{\mathrm{prim}}(k) = 1$.
+  \item If $p \equiv 1 \pmod{3}$, let $4p = A^2 + 27B^2$ be Gauss's unique decomposition with $A \equiv 1 \pmod{3}$. Then
+  \begin{equation}\label{eq:gauss-np}
+    N_p(k) = \begin{cases}
+      p^2 + 6p - A & \text{if } k^{(p-1)/3} \equiv 1 \pmod{p}, \\
+      p^2 - 3p - A & \text{if } k^{(p-1)/3} \not\equiv 1 \pmod{p}.
+    \end{cases}
+  \end{equation}
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+Because $p \nmid k$, $(0,0,0) \bmod p$ is not a solution, so every solution modulo $p$ has gradient $(3x^2, 3y^2, 3z^2) \not\equiv (0,0,0) \pmod{p}$ (since $p \ne 3$) and lifts by Hensel's lemma to $p^{2(e-1)}$ primitive solutions modulo $p^e$. For $p \equiv 2 \pmod{3}$, cubing permutes $\Fp$ and $N_p(k) = p^2$. For $p \equiv 1 \pmod{3}$, evaluating cubic Gauss and Jacobi sums over $\Fp$~\cite{heathbrown1992density,booker2021question} gives~\eqref{eq:gauss-np}; in practice $A$ is computed in expected $O(\log p)$ field operations by finding an element $\omega \in \Fp^\times$ of order $3$, applying Cornacchia's algorithm to $r \equiv 2\omega + 1 \pmod{p}$ ($r^2 \equiv -3 \pmod{p}$) to solve $x_0^2 + 3y_0^2 = p$, and choosing the Eisenstein associate yielding $4p = A^2 + 27B^2$ with $A \equiv 1 \pmod{3}$.
+\end{proof}
+
+\begin{theorem}\label{thm:ramified}
+Let $p$ be a prime and set $v_p(k) = \ord_p(k) \ge 0$.
+\begin{enumerate}
+  \item Suppose $p \ne 3$ and $v_p(k) \ge 1$. Let $N_p^*(0)$ be the number of nonzero solutions in $\Fp^3$ to $x^3 + y^3 + z^3 \equiv 0 \pmod{p}$, namely $N_p^*(0) = p^2 - 1$ if $p \equiv 2 \pmod{3}$, and $N_p^*(0) = p^2 + (p-1)A - 1$ if $p \equiv 1 \pmod{3}$ with $4p = A^2 + 27B^2$, $A \equiv 1 \pmod{3}$. Then $\sigma_p^{\mathrm{prim}}(k)$ stabilizes at $e = 1$:
+  \begin{equation}\label{eq:tame-prim}
+    \sigma_p^{\mathrm{prim}}(k) = \frac{N_p^*(0)}{p^2}.
+  \end{equation}
+  Writing $v_p(k) = 3m + r$ with $m \ge 0$ and $r \in \{0,1,2\}$, we have
+  \begin{equation}\label{eq:tame-tot}
+    \sigma_p^{\mathrm{tot}}(k) = m \cdot \frac{N_p^*(0)}{p^2} + \sigma_p^{\mathrm{prim}}\!\left(\frac{k}{p^{3m}}\right).
+  \end{equation}
+  \item At $p = 3$, the primitive local factor stabilizes already at $e = 2$ (and hence at $e = 3$):
+  \begin{equation}\label{eq:wild-prim}
+  \begin{aligned}
+    \sigma_3^{\mathrm{prim}}(k) &= \frac{\#\bigl\{(x,y,z) \in (\Z/27\Z)^3 : x^3 + y^3 + z^3 \equiv k \pmod{27},\, 3 \nmid \gcd(x,y,z)\bigr\}}{27^2} \\
+    &= \begin{cases}
+      2 & \text{if } k \equiv 0, \pm 1 \pmod{9}, \\
+      1 & \text{if } k \equiv \pm 2 \pmod{9}, \\
+      1/3 & \text{if } k \equiv \pm 3 \pmod{9}, \\
+      0 & \text{if } k \equiv \pm 4 \pmod{9}.
+    \end{cases}
+  \end{aligned}
+  \end{equation}
+  Writing $v_3(k) = 3m + r$ with $m \ge 0$ and $r \in \{0,1,2\}$, we have $\sigma_3^{\mathrm{tot}}(k) = 2m + \sigma_3^{\mathrm{prim}}(k/3^{3m})$, stabilizing by $e = 3m + 3 \le v_3(k) + 3$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For~(1), let $p \ne 3$ with $p \mid k$. Every primitive solution modulo $p^e$ reduces modulo $p$ to one of the $N_p^*(0)$ points of $\Fp^3 \setminus \{(0,0,0)\}$ on $x^3 + y^3 + z^3 \equiv 0 \pmod{p}$. Since $p \ne 3$ and some coordinate is non-divisible by $p$, at least one of $3x^2, 3y^2, 3z^2$ is a $p$-adic unit, so Hensel's lemma lifts each smooth point modulo $p$ to $p^{2(e-1)}$ solutions modulo $p^e$ regardless of $k \bmod p^e$, giving~\eqref{eq:tame-prim}.
+
+To compute $\sigma_p^{\mathrm{tot}}(k)$, take $e = 3m + 3$ (so $p^e \nmid k$ for all $r \in \{0,1,2\}$) and partition solutions $(x,y,z) \in (\Z/p^e\Z)^3$ by $j = \min(\ord_p(x), \ord_p(y), \ord_p(z))$. A solution with $0 \le j < m$ has the shape $(p^j u, p^j v, p^j w)$ where $(u,v,w) \in (\Z/p^{e-j}\Z)^3$ reduces modulo $p^{e-3j}$ to a primitive solution of $u^3 + v^3 + w^3 \equiv k/p^{3j} \pmod{p^{e-3j}}$ with $p^3 \mid (k/p^{3j})$. Each of the $p^{2(e-3j)-2}N_p^*(0)$ primitive solutions modulo $p^{e-3j}$ extends freely across its top $2j$ base-$p$ digits in all three variables to $p^{6j}$ tuples in $(\Z/p^{e-j}\Z)^3$, contributing $p^{6j} p^{2(e-3j)-2}N_p^*(0) / p^{2e} = N_p^*(0)/p^2$. The stratum $j = m$ corresponds to primitive solutions for $k/p^{3m}$ modulo $p^{e-3m}$, contributing $\sigma_p^{\mathrm{prim}}(k/p^{3m})$, whereas $j > m$ is empty because $3j \ge 3(m+1) = e > v_p(k)$ and $p^e \nmid k$. Summing over $0 \le j \le m$ yields~\eqref{eq:tame-tot}.
+
+For~(2), take $e \ge 2$ and write $(x,y,z) \in (\Z/3^e\Z)^3$ as $(x_0 + 3^{e-1} t_x,\, y_0 + 3^{e-1} t_y,\, z_0 + 3^{e-1} t_z)$ with $x_0, y_0, z_0 \in \{0,\dots,3^{e-1}-1\}$ and $t_x, t_y, t_z \in \Z/3\Z$. Since $2e - 1 \ge e + 1$ and $3e - 3 \ge e + 1$ for $e \ge 2$,
+\[
+\begin{aligned}
+  (x_0 + 3^{e-1} t_x)^3 &+ (y_0 + 3^{e-1} t_y)^3 + (z_0 + 3^{e-1} t_z)^3 \\
+  &\equiv x_0^3 + y_0^3 + z_0^3 + 3^e\bigl(x_0^2 t_x + y_0^2 t_y + z_0^2 t_z\bigr) \pmod{3^{e+1}}.
+\end{aligned}
+\]
+Modulo $3^e$ the $3^e$-term drops out, so primitive solutions modulo $3^e$ form $F_e$ fibers of size $27$ over primitive base tuples $(x_0,y_0,z_0)$ with $x_0^3 + y_0^3 + z_0^3 \equiv k \pmod{3^e}$ ($27 F_e$ solutions in all). Lifting further to $(\tilde{x},\tilde{y},\tilde{z}) = (x + 3^e s_x,\, y + 3^e s_y,\, z + 3^e s_z) \in (\Z/3^{e+1}\Z)^3$ does not depend on $(s_x,s_y,s_z) \in (\Z/3\Z)^3$ and reduces to the linear congruence $x_0^2 t_x + y_0^2 t_y + z_0^2 t_z \equiv (k - x_0^3 - y_0^3 - z_0^3)/3^e \pmod{3}$. Because $3 \nmid \gcd(x_0,y_0,z_0)$, at least one of $x_0^2, y_0^2, z_0^2$ is $1 \pmod{3}$, giving $9$ choices of $(t_x,t_y,t_z)$ and $27$ choices of $(s_x,s_y,s_z)$ per base tuple, hence $243 F_e = 9 \cdot (27 F_e)$ primitive solutions modulo $3^{e+1}$. Dividing by $3^{2(e+1)} = 9 \cdot 3^{2e}$ in~\eqref{eq:sigma-p-def} shows that the ratio is constant for $e \ge 2$, and counting modulo $9$ gives~\eqref{eq:wild-prim}. Finally, partition $(\Z/3^{3m+3}\Z)^3$ by $j = \min(\ord_3(x), \ord_3(y), \ord_3(z))$ as in~(1). Each stratum $0 \le j < m$ has $e - 3j \ge 6 \ge 2$ and $27 \mid (k/3^{3j})$, contributing $\sigma_3^{\mathrm{prim}}(0) = 2$; the stratum $j = m$ contributes $\sigma_3^{\mathrm{prim}}(k/3^{3m})$ at precision $e - 3m = 3 \ge 2$; and $j > m$ is empty since $3^{3m+3} \nmid k$. Summing gives $\sigma_3^{\mathrm{tot}}(k) = 2m + \sigma_3^{\mathrm{prim}}(k/3^{3m})$.
+\end{proof}
+
+\begin{corollary}\label{cor:rational}
+Let $k = k_0 m^3 \not\equiv \pm 4 \pmod{9}$ ($k > 0$), where $k_0$ is cube-free and $k_0 \notin \{1, 2\}$. Then
+\begin{equation}\label{eq:rational-ratio}
+\begin{aligned}
+  \rho_{\mathrm{prim}}(k_0 m^3) &= \rho_{\mathrm{sol}}(k_0) \prod_{p \mid m} \frac{\sigma_p^{\mathrm{prim}}(k_0 m^3)}{\sigma_p^{\mathrm{prim}}(k_0)} \quad (k_0 \not\equiv \pm 4 \pmod{9}), \\
+  \frac{\rho_{\mathrm{tot}}(k_0 m^3)}{\rho_{\mathrm{prim}}(k_0 m^3)} &= \prod_{p \mid m} \frac{\sigma_p^{\mathrm{tot}}(k_0 m^3)}{\sigma_p^{\mathrm{prim}}(k_0 m^3)} \in \Q \quad (k \not\equiv \pm 4 \pmod{9}).
+\end{aligned}
+\end{equation}
+\end{corollary}
+
+\begin{proof}
+For every prime $q \nmid m$, we have $\sigma_q^{\mathrm{prim}}(k) = \sigma_q^{\mathrm{prim}}(k_0)$: when $q \nmid 3k_0$, $k$ and $k_0$ lie in the same cubic residue class modulo $q$ (Proposition~\ref{prop:gauss}); when $q \mid k_0$ and $q \ne 3$, both equal $N_q^*(0)/q^2$ by~\eqref{eq:tame-prim}; and when $q = 3 \nmid m$, $m^3 \equiv \pm 1 \pmod{9}$ gives $k \equiv \pm k_0 \pmod{9}$, which preserves~\eqref{eq:wild-prim}. Since $v_q(k) = v_q(k_0) \le 2$, Theorem~\ref{thm:ramified} also gives $\sigma_q^{\mathrm{tot}}(k) = \sigma_q^{\mathrm{prim}}(k)$.
+
+For $p \ne 3$, the bound $|A| < 2\sqrt{p}$ (when $p \equiv 1 \pmod{3}$) ensures $N_p(n) > 0$ and $N_p^*(0) > 0$, while~\eqref{eq:wild-prim} shows that $\sigma_3^{\mathrm{prim}}(n) = 0$ if and only if $n \equiv \pm 4 \pmod{9}$. Thus $\sigma_p^{\mathrm{prim}}(k) > 0$ for every $p$, and $\sigma_p^{\mathrm{prim}}(k_0) > 0$ for every $p$ when $k_0 \not\equiv \pm 4 \pmod{9}$, allowing termwise cancellation outside $p \mid m$.
+\end{proof}
+
+\begin{remark}
+The hypothesis $k_0 \not\equiv \pm 4 \pmod{9}$ in the first line of~\eqref{eq:rational-ratio} cannot be dropped when $3 \mid m$. For instance, $k = 135 = 5 \cdot 3^3$ has cube-free core $k_0 = 5 \equiv -4 \pmod{9}$, so $\sigma_3^{\mathrm{prim}}(5) = 0$ and $\rho_{\mathrm{sol}}(5) = 0$; nevertheless $135 \equiv 0 \pmod{9}$ admits primitive representations such as $7^3 + (-6)^3 + 2^3 = 135$. Direct evaluation via~\eqref{eq:renorm-prod} gives $\rho_{\mathrm{prim}}(135) = 0.544384$, while the second line of~\eqref{eq:rational-ratio} gives $\rho_{\mathrm{tot}}(135)/\rho_{\mathrm{prim}}(135) = 1$, reflecting that $x^3 + y^3 + z^3 = 135$ has no imprimitive solutions.
+\end{remark}
+
+\subsection{Artin $L$-Function Renormalization and Numerical Evaluation}
+As noted in~\cite[Section~2]{heathbrown1992density,booker2021question}, the Euler product $\prod_p \sigma_p^{\mathrm{prim}}(k)$ converges only conditionally: for primes $p \equiv 1 \pmod{3}$, $\sigma_p(k) = 1 + 6p^{-1} + O(p^{-3/2})$ if $p$ splits in $K = \Q(\sqrt[3]{k_0})$ and $1 - 3p^{-1} + O(p^{-3/2})$ if $p$ is inert, leaving a truncation error of order $1/(\sqrt{P}\log P) \sim 10^{-4}$ at $P = 5\times 10^6$.
+
+To obtain rapid convergence in standalone code, write the cube-free core as $k_0 = a b^2$ with $a, b \ge 1$ square-free and $\gcd(a,b)=1$, and let $L(s, \rho_{K/\Q}) = \zeta_K(s)/\zeta(s) = \prod_p L_p(p^{-s}) = \sum_{n=1}^\infty a_n n^{-s}$ be the Artin $L$-function of $K = \Q(\sqrt[3]{k_0})$. Its conductor is $|\Delta_K| = 3(ab)^2$ when $3 \nmid ab$ and $a^2 \equiv b^2 \pmod{9}$ (Dedekind Type~I), and $|\Delta_K| = 27(ab)^2$ otherwise. Setting $T = p^{-s}$, the local Euler factors are
+\[
+  L_p(T) = \begin{cases}
+    (1 - T)^{-2} & \text{if } p \equiv 1 \pmod{3},\; p \nmid ab,\; k_0^{(p-1)/3} \equiv 1 \pmod{p}, \\
+    (1 + T + T^2)^{-1} & \text{if } p \equiv 1 \pmod{3},\; p \nmid ab,\; k_0^{(p-1)/3} \not\equiv 1 \pmod{p}, \\
+    (1 - T^2)^{-1} & \text{if } p \equiv 2 \pmod{3},\; p \nmid ab, \\
+    (1 - T)^{-1} & \text{if } p = 3,\; 3 \nmid ab,\; a^2 \equiv b^2 \pmod{9}, \\
+    1 & \text{otherwise},
+  \end{cases}
+\]
+from which $a_n$ is determined multiplicatively by $a_1 = 1$ and $a_{p^m} = [T^m]L_p(T)$. The completed function $\Lambda(s) = (\sqrt{|\Delta_K|}/(2\pi))^s \allowbreak \Gamma(s) \allowbreak L(s, \rho_{K/\Q})$ satisfies $\Lambda(s) = \Lambda(1 - s)$ with root number $+1$, giving the Mellin series
+\begin{equation}\label{eq:l1-mellin}
+  L(1, \rho_{K/\Q}) = \sum_{n=1}^\infty a_n \left( \frac{e^{-n/A}}{n} + \frac{1}{A} E_1\!\left(\frac{n}{A}\right) \right), \qquad A = \frac{\sqrt{|\Delta_K|}}{2\pi},
+\end{equation}
+where $E_1(x) = \int_x^\infty e^{-t} t^{-1}\,dt$; truncating~\eqref{eq:l1-mellin} at $N_{\max} = \lceil 48 A \rceil$ yields $10^{-15}$ accuracy, which we check at runtime by invariance of $\sum_{n \ge 1} a_n\bigl(n^{-1}e^{-\alpha n/A} + A^{-1}E_1(n/(\alpha A))\bigr)$ across the Mellin split points $\alpha \in \{1, 1.25\}$. Since $L_p(p^{-1})^3$ matches the $1 + 6p^{-1}$ and $1 - 3p^{-1}$ terms of $\sigma_p^{\mathrm{prim}}(k)$, factoring out $L(1, \rho_{K/\Q})^3$ leaves an absolutely convergent product:
+\begin{equation}\label{eq:renorm-prod}
+  \rho_{\mathrm{prim}}(k) = \sigma_\infty \, L(1, \rho_{K/\Q})^3 \prod_{p} \frac{\sigma_p^{\mathrm{prim}}(k)}{L_p(p^{-1})^3},
+\end{equation}
+where $\sigma_p^{\mathrm{prim}}(k) / L_p(p^{-1})^3 = 1 + O(p^{-2})$, so the tail past $P = 5 \times 10^6$ ($348{,}513$ primes) is less than $3 \times 10^{-7}$.
+
+\begin{example}\label{ex:ratios}
+Using~\eqref{eq:rational-ratio} and~\eqref{eq:renorm-prod} with $\rho_{\mathrm{sol}}(3) = 0.061052$ and $\rho_{\mathrm{sol}}(75) = 0.112431$, we obtain the densities for the three non-cube-free cases $k \in \{192, 375, 600\}$:
+\begin{itemize}
+  \item $k = 600 = 75 \cdot 2^3$: $\sigma_2^{\mathrm{prim}} = \tfrac{3}{4}$ and $\sigma_2^{\mathrm{tot}} = \tfrac{7}{4}$, giving $\rho_{\mathrm{prim}}(600) = \tfrac{3}{4}\rho_{\mathrm{sol}}(75) = 0.084324$ and $\rho_{\mathrm{tot}}(600) = 0.196755$ (ratio $7/3$).
+  \item $k = 375 = 3 \cdot 5^3$: $\sigma_5^{\mathrm{prim}} = \tfrac{24}{25}$ and $\sigma_5^{\mathrm{tot}} = \tfrac{49}{25}$, giving $\rho_{\mathrm{prim}}(375) = \tfrac{24}{25}\rho_{\mathrm{sol}}(3) = 0.058610$ and $\rho_{\mathrm{tot}}(375) = 0.119663$ (ratio $49/24$).
+  \item $k = 192 = 3 \cdot 2^6$: $\sigma_2^{\mathrm{prim}} = \tfrac{3}{4}$ and $\sigma_2^{\mathrm{tot}} = \tfrac{5}{2}$, giving $\rho_{\mathrm{prim}}(192) = \tfrac{3}{4}\rho_{\mathrm{sol}}(3) = 0.045789$ and $\rho_{\mathrm{tot}}(192) = 0.152631$ (ratio $10/3$).
+\end{itemize}
+\end{example}
+
+For all $14$ entries in~\cite[Table~1]{booker2021question} ($k \in \{3,\allowbreak 33,\allowbreak 42,\allowbreak 114,\allowbreak 165,\allowbreak 390,\allowbreak 579,\allowbreak 627,\allowbreak 633,\allowbreak 732,\allowbreak 795,\allowbreak 906,\allowbreak 921,\allowbreak 975\}$), evaluating~\eqref{eq:l1-mellin}--\eqref{eq:renorm-prod} agrees with Booker and Sutherland to all six published decimal places ($\max|\Delta\rho| < 5 \times 10^{-7}$, including $\rho_{\mathrm{sol}}(33) = 0.088833$, $\rho_{\mathrm{sol}}(579) = 0.050838$, and $\rho_{\mathrm{sol}}(906) = 0.049745$). Table~\ref{tab:singular} lists the values from Example~\ref{ex:ratios} alongside the seven open cube-free integers below $1000$. In particular, $\rho_{\mathrm{prim}}(600) = 0.084324$ is $1.84$ times as large as $\rho_{\mathrm{prim}}(192) = 0.045789$, while $\rho_{\mathrm{prim}}(375) = 0.058610$ is nearly identical to $\rho_{\mathrm{prim}}(114) = 0.058459$.
+
+\begin{table}[t]
+\centering
+\caption{Primitive and total heuristic densities $\rho_{\mathrm{prim}}(k)$ and $\rho_{\mathrm{tot}}(k)$ computed from~\eqref{eq:renorm-prod} at $P = 5 \times 10^6$, ordered by $\rho_{\mathrm{prim}}(k)$.}\label{tab:singular}
+\small
+\begin{tabular}{@{}rrrrrrl@{}}
+\toprule
+$k$ & Factorization & $\rho_{\mathrm{prim}}(k)$ & $\rho_{\mathrm{tot}}(k)$ & $\lceil \exp(1/\rho_{\mathrm{prim}}) \rceil$ & $\mathbb{E}_{\mathrm{prim}}[10^{16},10^{17}]$ & Status ($k < 1000$) \\
+\midrule
+$627$ & $3 \cdot 11 \cdot 19$ & $0.129565$ & $0.129565$ & $2.25 \times 10^3$ & $0.2983$ & Open (cube-free) \\
+$600$ & $3 \cdot 5^2 \cdot 2^3$ & $0.084324$ & $0.196755$ & $1.41 \times 10^5$ & $0.1942$ & Open (imprimitive known) \\
+$633$ & $3 \cdot 211$ & $0.079660$ & $0.079660$ & $2.83 \times 10^5$ & $0.1834$ & Open (cube-free) \\
+$732$ & $3 \cdot 2^2 \cdot 61$ & $0.063137$ & $0.063137$ & $7.56 \times 10^6$ & $0.1454$ & Open (cube-free) \\
+$375$ & $3 \cdot 5^3$ & $0.058610$ & $0.119663$ & $2.57 \times 10^7$ & $0.1350$ & Open (imprimitive known) \\
+$114$ & $2 \cdot 3 \cdot 19$ & $0.058459$ & $0.058459$ & $2.69 \times 10^7$ & $0.1346$ & Open (cube-free) \\
+$192$ & $3 \cdot 4^3$ & $0.045789$ & $0.152631$ & $3.05 \times 10^9$ & $0.1054$ & Primitive found ($X=2.64\times 10^{15}$) \\
+$921$ & $3 \cdot 307$ & $0.044142$ & $0.044142$ & $6.90 \times 10^9$ & $0.1016$ & Open (cube-free) \\
+$975$ & $3 \cdot 5^2 \cdot 13$ & $0.038722$ & $0.038722$ & $1.64 \times 10^{11}$ & $0.0892$ & Open (cube-free) \\
+$390$ & $2 \cdot 3 \cdot 5 \cdot 13$ & $0.032935$ & $0.032935$ & $1.54 \times 10^{13}$ & $0.0758$ & Open (cube-free) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Divisor Sieve Formulation and Bounded-$d$ Capture Analysis}\label{sec:geometry}
+% ============================================================================
+
+\subsection{Divisor Parametrization and Congruence Restrictions}
+We briefly recall the parametrization of~\cite{heathbrown1993searching,booker2019cracking,booker2021question}. Suppose $(x,y,z) \in \Z^3$ satisfies $x^3 + y^3 + z^3 = k$ with $0 < k < 1000$ ($k$ not a cube) and $X = \max(|x|,|y|,|z|) \ge 19$. Since $X^3 - (X-1)^3 = 3X^2 - 3X + 1 \ge 1027 > k$, two coordinates share one sign and the coordinate of largest magnitude has the opposite sign. Pairing $X$ with the larger-magnitude coordinate $Y$ of opposite sign gives $d = X - Y \ge 1$ and $\varepsilon \in \{-1, +1\}$ with
+\begin{equation}\label{eq:divisor-eq}
+  Z^3 + \varepsilon k = X^3 - Y^3 = d\bigl(3Y^2 + 3dY + d^2\bigr) = \frac{d}{4}\bigl(3(2Y + d)^2 + d^2\bigr),
+\end{equation}
+where $Z = |z|$, $(x,y,z) = (\varepsilon X, -\varepsilon Y, -\varepsilon Z)$ up to permutation, and $X > Y \ge Z \ge 1$. From $Y \ge Z$ one obtains $Z^3 + \varepsilon k \ge d(3Z^2 + 3dZ + d^2)$ and hence Booker's lower bound~\cite{booker2019cracking}:
+\[
+  Z \ge \frac{d}{\alpha} - O(k/d^2), \qquad \alpha = \sqrt[3]{2} - 1 \approx 0.25992105, \qquad \alpha^{-1} \approx 3.8473221.
+\]
+Set $Z_{\mathrm{canon}}(d) \coloneqq \lfloor 3.8473\,d \rfloor$ for $d > 100$ and $1$ for $1 \le d \le 100$; because $\alpha^{-1} d - k/(18.3\,d^2) > \lfloor 3.8473\,d \rfloor$ for every $d > 100$ and $0 < k < 1000$, every solution satisfies $Z \ge Z_{\mathrm{canon}}(d)$. For a target height shell $X_{\max} \ge X_{\min} \ge 19$ with $X_{\max} > d$, monotonicity of $g_d(X) = d(3X^2 - 3dX + d^2)$ confines $Z$ to
+\begin{equation}\label{eq:z-window}
+\begin{aligned}
+  Z_{\mathrm{lo}}(d) &\le Z \le \lceil (g_d(X_{\max}) + k)^{1/3} \rceil, \\
+  Z_{\mathrm{lo}}(d) &= \begin{cases}
+    \max\bigl(Z_{\mathrm{canon}}(d),\, \lfloor \max(0, g_d(X_{\min}) - k)^{1/3} \rfloor\bigr) & \text{if } X_{\min} > d, \\
+    Z_{\mathrm{canon}}(d) & \text{if } X_{\min} \le d.
+  \end{cases}
+\end{aligned}
+\end{equation}
+
+Write $\nu_k(d) \coloneqq \#\{r \in \Z/d\Z : r^3 \equiv k \pmod{d}\}$. Given $d$ and a root $r \in [0, d-1]$ of $r^3 \equiv k \pmod{d}$, we have $Z \equiv r_d \pmod{d}$, where $r_d = (d - r) \bmod d$ for $\varepsilon = +1$ and $r_d = r$ for $\varepsilon = -1$, and~\eqref{eq:divisor-eq} holds if and only if
+\begin{equation}\label{eq:disc}
+  \Delta(d, \varepsilon, Z) \coloneqq 3\!\left(\frac{4(Z^3 + \varepsilon k)}{d} - d^2\right) = \bigl(3(2Y + d)\bigr)^2
+\end{equation}
+is a square (with $\gcd(X,Y,Z)=1$ if we seek primitive solutions). All ten integers in Table~\ref{tab:singular} satisfy $k \equiv \pm 3 \pmod{9}$, where Cassels's congruence~\cite{cassels1985note} sharpens the arithmetic progression in $Z$.
+
+\begin{proposition}[{cf.~\cite{cassels1985note,booker2019cracking,booker2021question}}]\label{prop:mod27}
+Suppose $k \equiv 3\delta \pmod{9}$ with $\delta \in \{+1, -1\}$. In~\eqref{eq:divisor-eq}:
+\begin{enumerate}
+  \item $3 \nmid d$, and $\varepsilon$ is fixed by $d \bmod 3$: since $x \equiv y \equiv z \equiv \delta \pmod{3}$~\cite{cassels1985note}, $d = \varepsilon(x + y) \equiv -\varepsilon\delta \pmod{3}$, so $\varepsilon = -\delta$ when $d \equiv 1 \pmod{3}$ and $\varepsilon = +\delta$ when $d \equiv 2 \pmod{3}$.
+  \item Reducing $x^3 + y^3 + z^3 \equiv k \pmod{27}$ determines $Z \bmod 9$:
+  \begin{equation}\label{eq:zmod9}
+    Z \equiv 3\left\lfloor \frac{(6 d^3 - \varepsilon k) \bmod 27}{9} \right\rfloor + d \pmod{9}.
+  \end{equation}
+  \item When $d$ is odd, $X^3 - Y^3 \equiv d \equiv 1 \pmod{2}$, so $Z \equiv k + 1 \pmod{2}$.
+\end{enumerate}
+Together with $Z \equiv r_d \pmod{d}$ and~\eqref{eq:zmod9}, this confines $Z$ to a single progression of step $M = 18d$ for odd $d$ and $M = 9d$ for even $d$, reducing the number of terms by $36\times$ (odd $d$) or $18\times$ (even $d$) compared with stepping by $d$ over both signs $\varepsilon \in \{\pm 1\}$.
+\end{proposition}
+
+\subsection{Bounded-Divisor Capture Fraction in Fixed-$X$ Shells}
+In~\cite[Sections~2.2 and~3]{booker2021question}, Booker and Sutherland studied the cumulative distribution $F(s)$ of $s = \log d / \log z_{\max}$ to motivate cutting off divisors at $d_{\max} \ll \alpha z_{\max}$ (obtaining a roughly $25$-fold speedup at $d_{\max} = z_{\max}/54$). Rewriting the same real density integral in terms of $X$ gives the proportion of heuristic solutions captured when $d \le D$ across a shell $[X_{\min}, X_{\max}]$.
+
+\begin{proposition}[{cf.~\cite[Sections~2.2 and~3]{booker2021question}}]\label{prop:capture}
+For $1 \le d \ll X$, we have $Z \approx (3dX^2)^{1/3}$ and cube spacing $3Z^2 \approx 3^{5/3} d^{2/3} X^{4/3}$. Integrating $(3Z^2)^{-1}\,dd\,dX$ over $0 < \delta = d/X \le D/X \ll 1 - 2^{-1/3}$ yields the fraction of heuristic solution density at height $X$ having $d \le D$:
+\begin{equation}\label{eq:capture-frac}
+\begin{aligned}
+  f(X; D) &= \frac{\int_0^{D/X} (3\delta - 3\delta^2 + \delta^3)^{-2/3}\,d\delta}{\int_0^{1-2^{-1/3}} (3\delta - 3\delta^2 + \delta^3)^{-2/3}\,d\delta} \\
+  &= \frac{3^{1/3}}{\mathcal{I}_0}\left(\frac{D}{X}\right)^{1/3}\bigl(1 + O(D/X)\bigr) \approx 1.633\left(\frac{D}{X}\right)^{1/3},
+\end{aligned}
+\end{equation}
+where $\mathcal{I}_0 = \frac{1}{3}B_{1/2}(1/3, 1/3) = \frac{3}{2}\sigma_\infty \approx 0.8833$, with $f(X; D) = 1$ at the full limit $D = (1 - 2^{-1/3})X \approx \alpha Z$. Testing all admissible $d \le D$ across $X \in [X_{\min}, X_{\max}]$ inspects
+\begin{equation}\label{eq:sieve-cost}
+  \sum_{\substack{d \le D \\ 3 \nmid d}} \nu_k(d)\left(1 + \frac{(3 d X_{\max}^2)^{1/3}}{18d}\right) = O\bigl(D + D^{1/3} X_{\max}^{2/3}\bigr)
+\end{equation}
+progression terms.
+\end{proposition}
+
+Notice that both the 21-digit solution for $k = 3$ ($X = 5.70 \times 10^{20},\; d = 1.08 \times 10^{11}$) and the primitive solution~\eqref{eq:k192} for $k = 192$ ($X = 2.64 \times 10^{15},\; d = 3.01 \times 10^{11}$) have small ratios $d/X$. On the other hand, Proposition~\ref{prop:capture} and~\eqref{eq:capture-frac} also quantify the limitation of a moderate divisor bound: at $D = 5 \times 10^{11}$, a search over $X \in [10^{16}, 10^{17}]$ captures $6.0\%$ of the heuristic mass at $X = 10^{16}$ and $2.8\%$ at $X = 10^{17}$, or $4.2\%$ averaged with respect to $d(\log X)$.
+
+% ============================================================================
+\section{GPU Implementation for Non-Cube-Free Targets}\label{sec:arch}
+% ============================================================================
+
+On CPUs, Sutherland's \texttt{zcubes}~\cite{sutherland2020zcubes} attains high speed for cube-free $k$ by combining 64-bit Montgomery arithmetic (\texttt{m64.h}), $170\text{ MB}$ of shared lookup tables for cubic reciprocity and modular inverses (\texttt{kdata.h}, \texttt{invtab.h}), and recursive progression splitting (\texttt{zrchecklift}). Adapting divisor sieving to GPUs for non-cube-free $k$ requires lifting ramified prime-power roots when $p^3 \mid k$, replacing large host tables and \texttt{GMP} arithmetic with register- and shared-memory-resident routines, and partitioning progressions by length to avoid warp divergence.
+
+\subsection{Ramified Prime-Power Root Lifting and 256-Bit Square Testing}
+When $k$ is cube-free and $p \mid k$ ($p \ne 3$), any admissible divisor $d$ in~\eqref{eq:divisor-eq} satisfies $\ord_p(d) \in \{0, \ord_p(k)\}$, with $r = 0$ as the sole cube root modulo $p^{\ord_p(d)}$, as assumed in \texttt{zcubes}~\cite{sutherland2020zcubes}. When $p^3 \mid k$, primitive solutions may instead have $1 \le \ord_p(d) \le \ord_p(k) + 1$; for example, $\ord_2(d) = 4$ occurs in the primitive representation $15584139827^3 - 15550555555^3 - 2901096694^3 = 24 = 3 \cdot 2^3$, where $d = 33{,}584{,}272 = 16 \cdot 2{,}099{,}017$. Because the derivative $3r^2$ vanishes modulo $p$ whenever $p \mid r$, Hensel's lemma does not apply directly. Instead, \texttt{lift\_\allowbreak cbrt\_\allowbreak prime\_\allowbreak power} tests all $p$ lifts $r + j p^{e-1}$ ($0 \le j < p$) whenever $p \mid 3r$, producing all ramified root branches ($4$ roots modulo $2^e$ for $k = 600$ and $25$ roots modulo $5^e$ for $k = 375$ when $e \ge 3$).
+
+For $Z$ up to $1.84 \times 10^{19}$ ($21$-digit $X$), the numerator $12(Z^3 + k) < 2^{196}$ in~\eqref{eq:disc} overflows 128-bit integers. When $Z \le 2 \times 10^{12}$ ($\Delta < 2^{128}$), we check residue masks modulo $64$ and $63$ followed by a 128-bit Newton--Heron square-root step. When $Z > 2 \times 10^{12}$, we first filter single candidates modulo $\{5, 7, 11, 13\}$, then evaluate $Z^3$ in four 64-bit limbs (\texttt{uint64\_t w[4]}), divide by $d$ via Knuth's 4-by-1 routine \texttt{divrem\_\allowbreak u256\_\allowbreak u64}, apply a mod-$64$ square mask, and run a floating-point-seeded 256-bit binary search for the exact integer square root.
+
+\subsection{Batched 64-Bit Montgomery Cube Roots on the GPU}
+When sweeping divisor intervals $[D_{\mathrm{start}}, D_{\mathrm{end}}]$ up to $D_{\mathrm{end}} = 5 \times 10^{11}$, sieving primes $p \le \sqrt{t_{\mathrm{hi}}} \le 707{,}107$ on each $64\text{K}$ L2-resident tile $[t_{\mathrm{lo}}, t_{\mathrm{hi}}]$ leaves roughly $28\%$--$30\%$ of all integers in each segment ($88\%$--$89\%$ of those surviving the small-prime sieve) with a prime cofactor $q > \sqrt{t_{\mathrm{hi}}}$. Following~\cite{montgomery1985modular,sutherland2020zcubes}, we compute cube roots modulo these cofactors in batches of $2^{21}$ primes on the GPU (\texttt{cuda\_\allowbreak batch\_\allowbreak cbrt\_\allowbreak kernel}; Algorithm~\ref{alg:cbrt}).
+
+For each odd prime $q < 2^{60}$, six Newton iterations $q_{\mathrm{inv}} \leftarrow q_{\mathrm{inv}}(2 - q \cdot q_{\mathrm{inv}}) \bmod 2^{64}$ produce $\eta = -q_{\mathrm{inv}} \bmod 2^{64}$ satisfying $q\eta \equiv -1 \pmod{2^{64}}$. Using CUDA's \texttt{\_\_umul64hi} intrinsic, Montgomery reduction~\cite{montgomery1985modular} computes $t_{\mathrm{lo}} = ab$, $t_{\mathrm{hi}} = \texttt{\_\_umul64hi}(a,b)$, $m = t_{\mathrm{lo}}\eta$, and $u = t_{\mathrm{hi}} + \texttt{\_\_umul64hi}(m, q) + \mathbf{1}_{t_{\mathrm{lo}} \ne 0} \in [0, 2q-1]$, returning $u - q$ if $u \ge q$ and $u$ otherwise without hardware division. Cube roots modulo $q$ are then extracted by exponentiation when $q \equiv 2 \pmod{3}$ or $q \equiv 4, 7 \pmod{9}$, and by the Adleman--Manders--Miller algorithm~\cite{adleman1977taking} when $q \equiv 1 \pmod{9}$ ($q - 1 = 3^s t$, $s \ge 2$). In the latter case, once $k^{(q-1)/3} \equiv 1 \pmod{q}$, we maintain $r^3 \equiv k b \pmod{q}$ and clear the $3$-Sylow order of $b$ using only forward Montgomery multiplications $(r, b) \leftarrow (r g_{\mathrm{gen}}^j, b g_3^j)$ ($j \in \{1,2\}$), avoiding extended-GCD inversions on the device.
+
+\begin{algorithm}[t]
+\caption{Bounded-divisor GPU sieve for $k \equiv \pm 3 \pmod{9}$}\label{alg:cbrt}
+\small
+\begin{algorithmic}[1]
+\Require Target $k$, window $[D_{\mathrm{start}}, D_{\mathrm{end}}]$, height bounds $[X_{\min}, X_{\max}]$, sieve primes $\mathcal{P}_{12} = \{5,\dots,43\}$ and $\mathcal{P}_6 = \{47,\dots,71\}$.
+\For{each segment $[m_{\mathrm{lo}}, m_{\mathrm{hi}}] \subset [D_{\mathrm{start}}, D_{\mathrm{end}}]$ of length $2^{22}$}
+  \State Sieve primes $p \le \sqrt{D_{\mathrm{end}}}$ across $64\text{K}$ tiles on the CPU; discard $d$ if $3 \mid d$ or if $p \mid d$, $p \nmid k$, and $\nu_k(p) = 0$; collect remaining prime cofactors $q_i > 1$.
+  \State Run \texttt{cuda\_batch\_cbrt\_kernel} on $\{q_i\}$ to obtain sorted roots $(r_{i,1}, r_{i,2}, r_{i,3})$ modulo $q_i$.
+  \State On the CPU, lift roots modulo $p^e \mid d$ for $p \mid k$, combine with $q_i$ roots by CRT in stack buffers, and compute $[Z_{\mathrm{lo}}, Z_{\mathrm{hi}}]$ from~\eqref{eq:z-window} and Proposition~\ref{prop:mod27}, start $Z_0$, step $M \in \{9d, 18d\}$, and length $N = \lfloor (Z_{\mathrm{hi}} - Z_0)/M \rfloor + 1$.
+  \State Test singletons ($N=1$) on the host; split progressions with $N > 2^{22}$ into pieces of length $\le 2^{22}$ and append jobs to $\mathcal{Q}_{\mathrm{short}}$ ($2 \le N \le 64$) or $\mathcal{Q}_{\mathrm{long}}$ ($65 \le N \le 2^{22}$).
+  \State Launch \texttt{cuda\_short\_sieve\_kernel} (one thread per job) on $\mathcal{Q}_{\mathrm{short}}$, intersecting $N$-bit residue masks over $L \in \mathcal{P}_{12}$ in registers and exiting early when $\text{surv} = 0$.
+  \State Launch \texttt{cuda\_bp\_qrs\_warp\_kernel} (one warp per job) on $\mathcal{Q}_{\mathrm{long}}$: lanes $0,\dots,11$ populate $276$ cyclic 64-bit masks in shared memory for $\mathcal{P}_{12}$, and all $32$ lanes step across $\lceil N/64 \rceil$ words, masking the final word by $(2^{((N-1) \bmod 64) + 1}-1)$.
+  \State Check surviving bits modulo $\mathcal{P}_6$ on the device; test remaining candidates on the host via 256-bit square extraction and $\gcd(X,Y,Z)=1$.
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Dual-Kernel Bit-Parallel Quadratic-Residue Sieving}
+Along each progression $Z_m = Z_0 + m M$ ($0 \le m < N$), $\Delta(d, \varepsilon, Z_m)$ in~\eqref{eq:disc} must be a square modulo every prime $L \nmid 6d$. Across $\mathcal{P}_{12} = \{5,7,11,\allowbreak 13,17,19,\allowbreak 23,29,31,\allowbreak 37,41,43\}$, the mean survival fraction is $\prod_{L \in \mathcal{P}_{12}} \frac{L+1}{2L} \approx 5.26 \times 10^{-4}$; this factor is exact for each $L \equiv 2 \pmod{3}$ not dividing $d$, and holds up to Hasse's $O(L^{-1/2})$ error on the genus-$1$ curve $y^2 \equiv \Delta(d,\varepsilon,z) \pmod{L}$ when $L \equiv 1 \pmod{3}$. Secondary device checks modulo $\mathcal{P}_6 = \{47,53,59,61,67,71\}$ lower the fraction of candidates returned to host memory to about $9.1 \times 10^{-6}$.
+
+Because $N$ exceeds $10^6$ at small $d$ and falls below $100$ near $d = 5 \times 10^{11}$, we dispatch jobs to two separate kernels. Long progressions ($N > 64$) use one 32-thread warp per job: the warp precomputes $5 + 7 + \dots + 43 = 276$ cyclically shifted 64-bit masks in $2{,}208$ bytes of shared memory ($8{,}832$ bytes per 4-warp block, giving $6$ blocks/SM on Ampere and Ada) and advances by $2{,}048$ terms per loop iteration, masking word $\lceil N/64 \rceil - 1$ in place so that \texttt{cpu\_cands = 0} whenever $N \ge 2$. Short progressions ($2 \le N \le 64$) use one thread per job in registers with no shared memory, intersecting $\min(N, L)$-step masks into a single 64-bit word \texttt{surv} and terminating as soon as \texttt{surv == 0}.
+
+% ============================================================================
+\section{Verification and Performance Comparison}\label{sec:eval}
+% ============================================================================
+
+\subsection{Verification}
+Before running the main search, we checked the modular arithmetic and GPU kernels in three ways. First, \texttt{cbrt\_\allowbreak mod\_\allowbreak prime\_\allowbreak arr} and \texttt{lift\_\allowbreak cbrt\_\allowbreak prime\_\allowbreak power} were tested exhaustively against brute-force enumeration over all primes $p < 600$ and prime squares $p^2$ ($p \le 23$), together with ramified window recovery on the non-cube-free case $k = 24 = 3 \cdot 2^3$ at $d = 16 \cdot 2{,}099{,}017$, as well as 128-bit and 256-bit boundary inputs to \texttt{is\_\allowbreak square\_\allowbreak u256} under \texttt{-fsanitize=undefined}. Second, our self-test suite recovers eight known solutions up to $21$ digits (Table~\ref{tab:historical}), including the 21-digit representations for $k = 3$ and $k = 579$ and the primitive representation~\eqref{eq:k192} for $k = 192$ through both the short-progression and warp-progression CUDA kernels. Finally, across $10^7$-divisor windows for $k \in \{600, 375\}$ at $d \in \{10^{10}, 10^{11}\}$, the total candidate counts (\texttt{gpu\_cands + cpu\_cands}) produced by the full-GPU engine match the CPU-assisted v2 engine to the last digit ($48{,}693{,}939{,}351$, $10{,}505{,}837{,}954$, and $5{,}929{,}393{,}467$; Table~\ref{tab:ablation}).
+
+\begin{table}[t]
+\centering
+\caption{Recovery of eight known solutions in the self-test suite (Apple M5 10-core CPU, window search around $d$).}\label{tab:historical}
+\fitwidth{{\scriptsize\setlength{\tabcolsep}{3.5pt}%
+\begin{tabular}{@{}rrlrr@{}}
+\toprule
+$k$ & Digits & Representation $(x, y, z)$ & Divisor $d$ & Time (ms) \\
+\midrule
+$3$ & $1$ & $(-5)^3 + 4^3 + 4^3$ & $1$ & $0.20$ \\
+$30$ & $10$ & $2220422932^3 + (-2218888517)^3 + (-283059965)^3$ & $1{,}534{,}415$ & $0.18$ \\
+$74$ & $15$ & $(-284650292555885)^3 + 283450105697727^3 + 66229832190556^3$ & $1{,}200{,}186{,}858{,}158$ & $17.53$ \\
+$192$ & $16$ & $2642071652785051^3 + (-2641770614653715)^3 + (-184725770857094)^3$ & $301{,}038{,}131{,}336$ & $7.62$ \\
+$33$ & $16$ & $8866128975287528^3 + (-8778405442862239)^3 + (-2736111468807040)^3$ & $87{,}723{,}532{,}425{,}289$ & $133.21$ \\
+$42$ & $17$ & $(-80538738812075974)^3 + 80435758145817515^3 + 12602123297335631^3$ & $102{,}980{,}666{,}258{,}459$ & $128.28$ \\
+$3$ & $21$ & $569936821221962380720^3 + (-569936821113563493509)^3 + (-472715493453327032)^3$ & $108{,}398{,}887{,}211$ & $5.33$ \\
+$579$ & $21$ & $143075750505019222645^3 + (-143070303858622169975)^3 + (-6941531883806363291)^3$ & $5{,}446{,}646{,}397{,}052{,}670$ & $1111.60$ \\
+\bottomrule
+\end{tabular}}}
+\end{table}
+
+\subsection{Comparison with \texttt{zcubes} and Large-$d$ Throughput}
+We timed our code on three systems: a 10-core Apple M5 CPU (ARM64 NEON), an 8-vCPU Intel Xeon Platinum 8369B host with an NVIDIA A10 24GB GPU (Ampere \texttt{sm\_86}, 72 SMs), and a 32-vCPU AMD EPYC 9T34 host with an NVIDIA L20 48GB GPU (Ada \texttt{sm\_89}, 92 SMs). On the M5 we compared directly against Sutherland's \texttt{zcubes} v1.1~\cite{sutherland2020zcubes}, compiled with \texttt{clang -O3 -mcpu=native} and \texttt{GMP}. Under \texttt{ptxas -v} (CUDA 12.4), all three CUDA kernels compile without register spills (\texttt{0 bytes spill stores, 0 bytes spill loads}), using $55$, $36$, and $40$ registers per thread for \texttt{cuda\_\allowbreak bp\_\allowbreak qrs\_\allowbreak warp\_\allowbreak kernel}, \texttt{cuda\_\allowbreak short\_\allowbreak sieve\_\allowbreak kernel}, and \texttt{cuda\_\allowbreak batch\_\allowbreak cbrt\_\allowbreak kernel}.
+
+\begin{table}[t]
+\centering
+\caption{Throughput comparison between \texttt{zcubes}~\cite{sutherland2020zcubes} (cube-free $k=114$), our ARM64 NEON CPU code, and our CUDA GPU code across small-$d$ and large-$d$ regimes.}\label{tab:cross-arch}
+\fitwidth{{\footnotesize\setlength{\tabcolsep}{4pt}%
+\begin{tabular}{@{}lllrrr@{}}
+\toprule
+Solver \& Platform & Workload Regime & Cube-Free Only? & Time (s) & Eff.\ Compressed Rate & Divisor / Window Rate \\
+\midrule
+\texttt{zcubes} v1.1 (Apple M5, 10T) & Tree $k=114$ ($D \le 2\cdot 10^5, Z \le 1.5\cdot 10^{12}$) & Yes & $2.02$ & $280.6\text{ Gcand/s}^\dagger$ & $22.0\text{ Kadm/s}$ \\
+\texttt{zcubes} v1.1 (Apple M5, 10T) & Tree $k=114$ ($D \le 5\cdot 10^7, Z \le 5\cdot 10^{11}$) & Yes & $5.04$ & $51.5\text{ Gcand/s}^\dagger$ & $1.95\text{ Madm/s}$ \\
+Ours CPU (Apple M5, 10T NEON) & Tree $k=114$ ($D \le 2\cdot 10^5, Z \le 1.5\cdot 10^{12}$) & No & $27.58$ & $20.5\text{ Gcand/s}$ & $1.61\text{ Kadm/s}$ \\
+Ours CPU (Apple M5, 10T NEON) & Tree $k=114$ ($D \le 5\cdot 10^7, Z \le 5\cdot 10^{11}$) & No & $19.16$ & $13.6\text{ Gcand/s}$ & $0.51\text{ Madm/s}$ \\
+Ours GPU (NVIDIA A10, \texttt{sm\_86}) & Tree $k=600$ ($D \le 2\cdot 10^5, Z \le 1.5\cdot 10^{12}$) & No & $0.75$ & $768.9\text{ Gcand/s}$ & $78.2\text{ Kadm/s}$ \\
+Ours GPU (NVIDIA L20, \texttt{sm\_89}) & Tree $k=600$ ($D \le 2\cdot 10^5, Z \le 1.5\cdot 10^{12}$) & No & $0.46$ & $1{,}270.8\text{ Gcand/s}$ & $127.5\text{ Kadm/s}$ \\
+\midrule
+Ours GPU (L20 Window Avg., 7,808 slices) & Window $k=600, 375$ ($d \in (1.10\cdot 10^{11}, 5.00\cdot 10^{11}]$) & No & $12{,}994$ & $25.7\text{ Gcand/s}$ & $60.1\text{ Mdiv/s}$ \\
+Ours GPU (A10 + L20 Campaign, 12,345 stages) & All regimes $k=600, 375$ (+ smooth cube-free) & No & $65{,}179$ & $67.8\text{ Gcand/s}$ & --- \\
+\bottomrule
+\end{tabular}}}
+\smallskip
+
+{\footnotesize $^\dagger$Effective rate normalized to the $5.67\times 10^{11}$ (resp.\ $2.60\times 10^{11}$) mod-27 + parity progression candidates of the identical $(k, D, Z)$ box; \texttt{zcubes} reduces actual evaluations via dynamic cubic-reciprocity progression splitting. Tree rates (\texttt{Kadm/s}, \texttt{Madm/s}) count admissible factored divisors; window rates (\texttt{Mdiv/s}) count integer divisors tested.}
+\end{table}
+
+As Table~\ref{tab:cross-arch} shows, on the same 10-core Apple M5 CPU for cube-free $k = 114$, \texttt{zcubes} runs $3.8\times$ to $13.7\times$ faster than our small-footprint CPU code ($5.04\text{ s}$ vs.\ $19.16\text{ s}$ at $D \le 5\times 10^7$, and $2.02\text{ s}$ vs.\ $27.58\text{ s}$ at $D \le 2\times 10^5$), owing to its $170\text{ MB}$ cubic-reciprocity and auxiliary-prime splitting tables (\texttt{zrchecklift}). Moving the sieve to an NVIDIA L20 GPU reaches $1{,}270.8\text{ Gcand/s}$ in the small-$d$, long-progression benchmark ($4.5\times$ the effective rate of 10-core \texttt{zcubes}, and $2.7\times$ on an A10), while lifting \texttt{zcubes}'s cube-free restriction so that $k \in \{375, 600\}$ can be handled.
+
+It is equally important to separate small-$d$ peak rates from large-$d$ window rates. The $1{,}270.8\text{ Gcand/s}$ rate occurs when $Z / (18d) \gg 10^4$, so that warps spend nearly all of their time streaming across shared-memory masks. For $2.13 \times 10^9 < d \le 5.0003 \times 10^{11}$ at $X \le 10^{17}$, progression lengths shrink to $N \sim 10^2$--$10^3$, and runtime shifts toward divisor sieving, cofactor cube roots, and CRT assembly (Table~\ref{tab:ablation}). Across the $7{,}808$ slices on $(1.0963\times 10^{11}, 5.0003\times 10^{11}]$, the 32-vCPU + L20 node averaged $60.1\text{ Mdiv/s}$ and $25.7\text{ Gcand/s}$, reaching $53.0\text{ Mdiv/s}$ on $k=600$ and $72.6\text{ Mdiv/s}$ on $k=375$ near $d = 5\times 10^{11}$. Over all $12{,}345$ stages of the $18.1\text{-GPU-hour}$ campaign, the overall average was $67.8\text{ Gcand/s}$, weighted toward the longer progressions at $d \le 5\times 10^9$.
+
+\begin{table}[t]
+\centering
+\caption{Window-sweep ablation ($10^7$ integers per window, $X \in [10^{16}, 10^{17}]$ unless noted), showing exact candidate conservation (\texttt{gpu\_cands + cpu\_cands}) and divisor sweep rates.}\label{tab:ablation}
+\fitwidth{{\footnotesize\setlength{\tabcolsep}{4pt}%
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Engine Version & Benchmark Slice ($10^7$ divisors) & \texttt{gpu\_cands} & \texttt{cpu\_cands} & Time (s) & Divisor Rate \\
+\midrule
+v1 (Heap-Alloc Window, A10) & $k=600,\; d \approx 7.8\times 10^8$ ($Z \le 8\cdot 10^{14}$) & $4.77\times 10^{11}$ & $3.15\times 10^8$ & $20.09$ & $0.50\text{ Mdiv/s}$ \\
+v2 (L2-Tiled CPU Cbrt, A10) & $k=600,\; d = 10^{10}$ & $48{,}506{,}293{,}056$ & $187{,}646{,}295$ & $3.80$ & $2.63\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, A10) & $k=600,\; d = 10^{10}$ & $48{,}693{,}939{,}351$ & $0$ & $2.13$ & $4.69\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, L20) & $k=600,\; d = 10^{10}$ & $48{,}693{,}939{,}351$ & $0$ & $0.35$ & $28.79\text{ Mdiv/s}$ \\
+\midrule
+v2 (L2-Tiled CPU Cbrt, A10) & $k=600,\; d = 10^{11}$ & $10{,}054{,}795{,}648$ & $451{,}042{,}306$ & $5.06$ & $1.98\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, A10) & $k=600,\; d = 10^{11}$ & $10{,}505{,}837{,}954$ & $0$ & $1.75$ & $5.72\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, L20) & $k=600,\; d = 10^{11}$ & $10{,}505{,}837{,}954$ & $0$ & $0.25$ & $39.73\text{ Mdiv/s}$ \\
+\midrule
+v2 (L2-Tiled CPU Cbrt, A10) & $k=375,\; d = 10^{11}$ & $5{,}634{,}241{,}728$ & $295{,}151{,}739$ & $3.35$ & $2.99\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, A10) & $k=375,\; d = 10^{11}$ & $5{,}929{,}393{,}467$ & $0$ & $0.65$ & $15.28\text{ Mdiv/s}$ \\
+v3 (Full-GPU Mont64, L20) & $k=375,\; d = 10^{11}$ & $5{,}929{,}393{,}467$ & $0$ & $0.19$ & $53.36\text{ Mdiv/s}$ \\
+\midrule
+Production $10^8$-div slice (L20) & $k=600 / 375,\; d \approx 5\times 10^{11}$ & $3.59 / 2.03\times 10^{10}$ & $0$ & $1.89 / 1.38$ & $52.98 / 72.57\text{ Mdiv/s}$ \\
+\bottomrule
+\end{tabular}}}
+\end{table}
+
+% ============================================================================
+\section{Search Campaign and Exclusion Bounds}\label{sec:results}
+% ============================================================================
+
+The production search was split across the A10 and L20 nodes. The 8-vCPU + A10 node completed $4{,}537$ checkpointed stages: $2{,}250$ ascending slices on the $10^8$-divisor $[10^{16}, 10^{17}]$ grid, $2{,}097$ low-$d$ stages over $d \le 5.001\times 10^9$, $146$ mid-band slices over $(5.001\times 10^9, 1.2301\times 10^{10}]$, and $44$ smooth-divisor cube-free stages. Simultaneously, the 32-vCPU + L20 node swept downward from $d = 5.0003 \times 10^{11}$ for $7{,}808$ slices, giving $4{,}537 + 7{,}808 = 12{,}345$ stages in total. On the $[10^{16}, 10^{17}]$ grid $(2.13\times 10^9, 5.0003\times 10^{11}]$ ($4{,}979 \times 2 = 9{,}958$ unique target-slices), the two machines executed $2{,}250 + 7{,}808 = 10{,}058$ slices, independently checking the $100$-slice ($50$-window) overlap $(1.0963 \times 10^{11}, 1.1463 \times 10^{11}]$. Note that our low-$d$ window runs ($d \le 5.001 \times 10^9,\; |z| \le 4 \times 10^{14}$) cover all $X \le 10^{17}$ across $2.1 \times 10^7 < d \le 2.13 \times 10^9$, since $(3 d X^2)^{1/3} < 4 \times 10^{14}$ there. (In the earliest stages with $d \le 2.1 \times 10^7$ at $|z| \le 4 \times 10^{14}$, or $d \le 4.1 \times 10^7$ at $|z| \le 8 \times 10^{14}$, a $2^{19}$-chunk batch of length-$2^{22}$ progressions could exceed the $2^{23}$-entry GPU hit buffer prior to the per-launch candidate cap now enforced in \texttt{cuda\_\allowbreak sieve.cu}; we therefore restrict the certified exclusion ranges below to $d > 2.1 \times 10^7$ and $d > 4.1 \times 10^7$.)
+
+Following~\cite[Remark~5.1]{booker2021question}, because consumer and cloud GPUs are subject to occasional uncorrected hardware bit-flips, we record the outcome of the computation as an empirical search summary rather than an unconditional theorem:
+\begin{enumerate}
+  \item For $k \in \{375, 600\}$, no primitive solution ($\gcd(x,y,z)=1$) to $x^3 + y^3 + z^3 = k$ was found with canonical divisor $d = |x + y|$ in~\eqref{eq:divisor-eq} lying in:
+  \begin{enumerate}
+    \item $2.1 \times 10^7 < d \le 5.001 \times 10^9$ and $|z| \le 4 \times 10^{14}$ (or $|z| \le 8 \times 10^{14}$ for $4.1 \times 10^7 < d \le 7.81 \times 10^8$);
+    \item $2.1 \times 10^7 < d \le 1.2301 \times 10^{10}$ and $10^{15} \le \max(|x|,|y|,|z|) \le 2 \times 10^{16}$;
+    \item $2.1 \times 10^7 < d \le 5.0003 \times 10^{11}$ and $10^{16} \le \max(|x|,|y|,|z|) \le 10^{17}$.
+  \end{enumerate}
+  \item For the seven unsolved cube-free targets $k \in \{114,\allowbreak 390,\allowbreak 627,\allowbreak 633,\allowbreak 732,\allowbreak 921,\allowbreak 975\}$, beyond Booker and Sutherland's $d_{\max} = 1.85185 \times 10^{17}$ cutoff~\cite{booker2021question}, no solution was found with $1.85185 \times 10^{17} < d \le 4.6 \times 10^{18}$, $|z| \le 1.8 \times 10^{19}$, and $d = \prod p_i$ square-free over primes $p_i \le P_{\max}$ with $\nu_k(p_i) = 3$, up to $P_{\max} = 2{,}500$ for $k \in \{114, 627\}$ and $P_{\max} = 1{,}800$ for $k \in \{390,\allowbreak 633,\allowbreak 732,\allowbreak 921,\allowbreak 975\}$.
+\end{enumerate}
+
+Across all stages, the search tested $4.42 \times 10^{15}$ compressed progression terms ($1.59 \times 10^{17}$ naive-equivalent $Z$-values) in $18.1$ active GPU-hours ($14.5\text{ h}$ on A10 and $3.6\text{ h}$ on L20). Integrating~\eqref{eq:heuristic} and~\eqref{eq:capture-frac} over $X \in [10^{16}, 10^{17}]$ and $2.1 \times 10^7 < d \le 5 \times 10^{11}$ gives heuristic expectations of $0.00787$ for $k = 600$ and $0.00547$ for $k = 375$ ($0.01334$ combined), so finding no solution in this range is consistent with Heath-Brown's model; this corresponds to roughly $1{,}360$ mixed A10/L20 campaign GPU-hours per unit expected primitive solution, or about $350$--$360$ L20 GPU-hours at the v3 window rate of Table~\ref{tab:cross-arch}. Asymptotically, although the progression count~\eqref{eq:sieve-cost} at fixed $D$ grows as $O_k(D + D^{1/3}X^{2/3})$ (since $\sum_{d \le D} \nu_k(d) \asymp_k D$), the captured fraction~\eqref{eq:capture-frac} decays as $(D/X)^{1/3}$; thus the number of progression terms per unit single-target probability mass scales as $\Theta_k(D^{2/3}X^{1/3} + X) = \Theta_k(X)$ throughout $1 \le D \le (1 - 2^{-1/3})X$, compared with $O(X\log X)$ for a full-box lattice search~\cite{elkies2000rational,elsenhans2009new} that covers all small $k$ simultaneously. Reaching unit expected count for $k \in \{375, 600\}$ will require pushing toward $d \sim 10^{14}$--$10^{15}$ and $X \sim 10^{19}$--$10^{20}$, where factored divisor-tree generation should be paired directly with GPU progression sieving to avoid scanning non-admissible integers $d$.
+
+\subsection*{Code and Data Availability}
+The C++17, CUDA, and NEON source code, the singular-series program (\texttt{singular\_\allowbreak series.cpp}), automated self-tests, and slice logs (\texttt{campaign\_\allowbreak summary.json}) are available at \url{https://github.com/OmniComp-Lab/primitive-three-cubes}.
+
+\subsection*{Acknowledgments}
+The author acknowledges the use of Google Gemini 4 (Antigravity, Carbon) for assistance with C++/CUDA code optimization and manuscript preparation. All mathematical proofs, source code, citations, and computational results were independently verified by the author, who assumes full responsibility for the contents of this work.
+
+\begin{thebibliography}{15}
+
+\bibitem{adleman1977taking}
+L.~M. Adleman, K.~L. Manders, and G.~L. Miller, \emph{On taking roots in finite fields}, 18th Annual Symposium on Foundations of Computer Science (FOCS), IEEE Computer Society, 1977, pp.~175--178.
+
+\bibitem{beck2007new}
+M.~Beck, E.~Pine, W.~Tarrant, and K.~Yarbrough Jensen, \emph{New integer representations as the sum of three cubes}, Math. Comp. \textbf{76} (2007), no.~259, 1683--1690.
+
+\bibitem{booker2019cracking}
+A.~R. Booker, \emph{Cracking the problem with 33}, Res. Number Theory \textbf{5} (2019), no.~3, Art.~26.
+
+\bibitem{booker2021question}
+A.~R. Booker and A.~V. Sutherland, \emph{On a question of {Mordell}}, Proc. Natl. Acad. Sci. USA \textbf{118} (2021), no.~11, e2022377118.
+
+\bibitem{cassels1985note}
+J.~W.~S. Cassels, \emph{A note on the {Diophantine} equation $x^3 + y^3 + z^3 = 3$}, Math. Comp. \textbf{44} (1985), no.~169, 265--266.
+
+\bibitem{elkies2000rational}
+N.~D. Elkies, \emph{Rational points near curves and small nonzero $|x^3 - y^2|$ via lattice reduction}, Algorithmic Number Theory (ANTS-IV), Lecture Notes in Comput. Sci., vol.~1838, Springer, Berlin, 2000, pp.~33--63.
+
+\bibitem{elsenhans2009new}
+A.-S. Elsenhans and J.~Jahnel, \emph{New sums of three cubes}, Math. Comp. \textbf{78} (2009), no.~266, 1227--1230.
+
+\bibitem{heathbrown1992density}
+D.~R. Heath-Brown, \emph{The density of zeros of forms for which weak approximation fails}, Math. Comp. \textbf{59} (1992), no.~200, 613--623.
+
+\bibitem{heathbrown1993searching}
+D.~R. Heath-Brown, W.~M. Lioen, and H.~J.~J. te~Riele, \emph{On solving the {Diophantine} equation $x^3 + y^3 + z^3 = k$ on a vector computer}, Math. Comp. \textbf{61} (1993), no.~203, 235--244.
+
+\bibitem{huisman2016newer}
+S.~G. Huisman, \emph{Newer sums of three cubes}, arXiv preprint arXiv:1604.07746 (2016).
+
+\bibitem{miller1955sums}
+J.~C.~P. Miller and M.~F.~C. Woollett, \emph{Solutions of the {Diophantine} equation $x^3 + y^3 + z^3 = k$}, J. London Math. Soc. \textbf{30} (1955), no.~1, 101--110.
+
+\bibitem{montgomery1985modular}
+P.~L. Montgomery, \emph{Modular multiplication without trial division}, Math. Comp. \textbf{44} (1985), no.~170, 519--521.
+
+\bibitem{mordell1953integer}
+L.~J. Mordell, \emph{On the integer solutions of the equation $x^2 + y^2 + z^2 + 2xyz = n$}, J. London Math. Soc. \textbf{28} (1953), no.~4, 500--510.
+
+\bibitem{pottus2026k192}
+\texttt{00Pottus00}, \emph{Sum of three cubes primitive solution for 192 discovered}, online computational report posted to Reddit (\texttt{r/mathematics}) and the OpenAI Developer Community, November 14, 2026.
+
+\bibitem{sutherland2020zcubes}
+A.~V. Sutherland, \emph{\texttt{SumsOfThreeCubes} (\texttt{zcubes} v1.1)}, GitHub repository, \url{https://github.com/AndrewVSutherland/SumsOfThreeCubes} (2020).
+
+\end{thebibliography}
+
+\end{document}

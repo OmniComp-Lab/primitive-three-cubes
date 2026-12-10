@@ -1,0 +1,60 @@
+{
+  "campaign": "Primitive Sums of Three Cubes (k=375, 600) & Cube-Free Fan Blindspot",
+  "completed_at_cst": "2026-12-08T18:54:55+08:00",
+  "solutions_found": [],
+  "exclusion_bounds_375_600": {
+    "low_d_hit_buffer_note": "Raw telemetry includes stages down to d = 1, but certified exclusion bounds start at d = 21000001 (and d = 41000001 for |z| <= 8e14) because pre-fix 2^19-chunk batches at smaller d could exceed the 2^23 GPU hit buffer; see paper Section 6.",
+    "low_d_exhaustive": {
+      "d_range": [21000001, 5001000000],
+      "Z_max": 400000000000000,
+      "sub_band_high_Z": {
+        "d_range": [41000001, 781000000],
+        "Z_max": 800000000000000
+      }
+    },
+    "mid_band_exhaustive": {
+      "X_range": [1000000000000000, 20000000000000000],
+      "d_range": [21000001, 12301000000]
+    },
+    "golden_band_exhaustive_1e16_1e17": {
+      "X_range": [10000000000000000, 100000000000000000],
+      "d_range": [21000001, 500030000000],
+      "a10_ascending_covered": [2130000001, 114630000000],
+      "l20_descending_covered": [109630000001, 500030000000],
+      "double_verified_overlap": [109630000001, 114630000000],
+      "zero_gaps": true
+    }
+  },
+  "blindspot_fan_cubefree": {
+    "d_range": [185185185185185186, 4600000000000000000],
+    "Z_max": 18000000000000000000,
+    "completed_P_max": {
+      "114": 2500,
+      "627": 2500,
+      "390": 1800,
+      "633": 1800,
+      "732": 1800,
+      "921": 1800,
+      "975": 1800
+    }
+  },
+  "cluster_telemetry": {
+    "node_1_guangzhou_a10": {
+      "completed_stages": 4537,
+      "gpu_cands": 4086843116799169,
+      "cpu_cands": 957309328014,
+      "active_gpu_seconds": 52185.37
+    },
+    "node_2_hangzhou_l20_spot": {
+      "completed_stages": 7808,
+      "gpu_cands_k600": 213552898035885,
+      "gpu_cands_k375": 120845722202709,
+      "gpu_cands_total": 334398620238594,
+      "cpu_cands": 0,
+      "active_gpu_seconds": 12993.64
+    },
+    "combined_compressed_candidates": 4422199046365777,
+    "combined_naive_equivalent_candidates": 159199165669167972,
+    "combined_active_gpu_hours": 18.11
+  }
+}
