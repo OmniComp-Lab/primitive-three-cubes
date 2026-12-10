@@ -1,8 +1,10 @@
-\pdfoutput=1
+\ifx\XeTeXversion\undefined\pdfoutput=1\fi
 \documentclass[11pt,reqno]{amsart}
 
+\ifx\XeTeXversion\undefined
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\fi
 \usepackage{amsmath,amssymb,amsthm,mathtools}
 \usepackage{booktabs}
 \usepackage{graphicx}
@@ -34,6 +36,7 @@
 
 \author{G. Cao}
 \address{Independent Researcher}
+\urladdr{\href{https://orcid.org/0009-0004-9259-835X}{https://orcid.org/0009-0004-9259-835X}}
 % \email{your-email@example.com}
 
 \subjclass[2020]{Primary 11D25, 11Y50; Secondary 68W10, 11P05}
@@ -217,7 +220,7 @@ For all $14$ entries in~\cite[Table~1]{booker2021question} ($k \in \{3,\allowbre
 \begin{table}[t]
 \centering
 \caption{Primitive and total heuristic densities $\rho_{\mathrm{prim}}(k)$ and $\rho_{\mathrm{tot}}(k)$ computed from~\eqref{eq:renorm-prod} at $P = 5 \times 10^6$, ordered by $\rho_{\mathrm{prim}}(k)$.}\label{tab:singular}
-\small
+\fitwidth{{\footnotesize\setlength{\tabcolsep}{4.5pt}%
 \begin{tabular}{@{}rrrrrrl@{}}
 \toprule
 $k$ & Factorization & $\rho_{\mathrm{prim}}(k)$ & $\rho_{\mathrm{tot}}(k)$ & $\lceil \exp(1/\rho_{\mathrm{prim}}) \rceil$ & $\mathbb{E}_{\mathrm{prim}}[10^{16},10^{17}]$ & Status ($k < 1000$) \\
@@ -233,7 +236,7 @@ $921$ & $3 \cdot 307$ & $0.044142$ & $0.044142$ & $6.90 \times 10^9$ & $0.1016$ 
 $975$ & $3 \cdot 5^2 \cdot 13$ & $0.038722$ & $0.038722$ & $1.64 \times 10^{11}$ & $0.0892$ & Open (cube-free) \\
 $390$ & $2 \cdot 3 \cdot 5 \cdot 13$ & $0.032935$ & $0.032935$ & $1.54 \times 10^{13}$ & $0.0758$ & Open (cube-free) \\
 \bottomrule
-\end{tabular}
+\end{tabular}}}
 \end{table}
 
 % ============================================================================
